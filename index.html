@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>수월중학교</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel" data-type="module">
+    import React, { useState, useEffect } from 'https://esm.sh/react@18.2.0';
+    import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
+    import {
+      School, Plus, Edit2, Trash2, ExternalLink, X, AlertCircle, Loader2, Lock, Link2
+    } from 'https://esm.sh/lucide-react@0.292.0';
+
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+    import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+    import { getFirestore, collection, doc, onSnapshot, setDoc, deleteDoc, updateDoc } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+    // =========================================================================
+    // ★ 파이어베이스(Firebase) 설정 ★
+    // 구글 사이트 도구에 붙여넣을 때, 이곳에 본인의 프로젝트 설정값을 넣어야 합니다!
+    // (설정하지 않으면 실시간 저장이 불가능합니다)
+    // =========================================================================
+    let firebaseConfig = {
+        apiKey: "AIzaSyA3f32XhJ0y_p2m9S0dWEhscUvO_hH-x_w",
+    authDomain: "suwol-d3db3.firebaseapp.com",
+    projectId: "suwol-d3db3",
+    storageBucket: "suwol-d3db3.firebasestorage.app",
+    messagingSenderId: "1017128710607",
+    appId: "1:1017128710607:web:59e2cefe0dbdc289d962ba"
+    };
+
+    // --- 캔버스 테스트 구동용 자동 설정 (구글 사이트에서는 무시됩니다) ---
+    const appId = typeof window.__app_id !== 'undefined' ? window.__app_id : 'suwol-middle-school';
+    if (typeof window.__firebase_config !== 'undefined' && window.__firebase_config) {
+        firebaseConfig = JSON.parse(window.__firebase_config);
+    }
+
+    const isFirebaseConfigured = Object.keys(firebaseConfig).length > 0;
+    const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
+    const auth = isFirebaseConfigured ? getAuth(app) : null;
+    const db = isFirebaseConfigured ? getFirestore(app) : null;
+
+    const DEPARTMENTS = [
+      '교무기획부', '교육과정부', '교육연구부', '인성안전부', 
+      '수업개선지원부', '정보과학부', '교육평가부', '환경체육부', '기타'
+    ];
+
+    function App() {
+      // Firebase 설정이 안 되어있을 때 보여줄 경고 화면
+      if (!isFirebaseConfigured) {
+        return (
+          <div className="min-h-screen bg-violet-50 flex flex-col items-center justify-center p-4">
+            <div className="bg-white p-8 rounded-2xl shadow-xl max-w-md w-full text-center border border-red-100">
+              <AlertCircle size={48} className="text-red-500 mx-auto mb-4" />
+              <h1 className="text-xl font-bold text-slate-800 mb-3">데이터베이스 연결 필요</h1>
+              <p className="text-slate-600 text-sm leading-relaxed mb-6">
+                구글 사이트 도구에서 실시간 저장 기능을 사용하려면 코드 소스 내의 <br/>
+                <code className="bg-slate-100 px-1.5 py-0.5 rounded text-red-500 font-bold mx-1">firebaseConfig</code> 
+                부분에 본인의 파이어베이스 설정값을 반드시 입력해야 합니다.
+              </p>
+            </div>
+          </div>
+        );
+      }
+
+      const [isUnlocked, setIsUnlocked] = useState(false);
+      const [passwordInput, setPasswordInput] = useState('');
+      const [passwordError, setPasswordError] = useState(false);
+      
+      const SECRET_PASSWORD = '7979'; // 비밀번호
+
+      const handleUnlock = (e) => {
+        e.preventDefault();
+        if (passwordInput === SECRET_PASSWORD) {
+          setIsUnlocked(true);
+          setPasswordError(false);
+        } else {
+          setPasswordError(true);
+          setPasswordInput('');
+        }
+      };
+
+      const [links, setLinks] = useState([]);
+      const [user, setUser] = useState(null);
+      const [isLoading, setIsLoading] = useState(true);
+      const [isModalOpen, setIsModalOpen] = useState(false);
+      const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+      
+      const [editingId, setEditingId] = useState(null);
+      const [formData, setFormData] = useState({ name: '', url: '', department: DEPARTMENTS[0], description: '' });
+      const [deleteId, setDeleteId] = useState(null);
+
+      const openModal = (link = null) => {
+        if (link) {
+          setEditingId(link.id);
+          setFormData({ name: link.name, url: link.url, department: link.department || '기타', description: link.description || '' });
+        } else {
+          setEditingId(null);
+          setFormData({ name: '', url: '', department: DEPARTMENTS[0], description: '' });
+        }
+        setIsModalOpen(true);
+      };
+
+      const closeModal = () => {
+        setIsModalOpen(false);
+        setEditingId(null);
+        setFormData({ name: '', url: '', department: DEPARTMENTS[0], description: '' });
+      };
+
+      const openDeleteModal = (id) => {
+        setDeleteId(id);
+        setIsDeleteModalOpen(true);
+      };
+
+      const closeDeleteModal = () => {
+        setIsDeleteModalOpen(false);
+        setDeleteId(null);
+      };
+
+      const handleInputChange = (e) => {
+        const { name, value } = e.target;
+        setFormData(prev => ({ ...prev, [name]: value }));
+      };
+
+      useEffect(() => {
+        if (!auth) return;
+        const initAuth = async () => {
+          try {
+            if (typeof window.__initial_auth_token !== 'undefined' && window.__initial_auth_token) {
+              await signInWithCustomToken(auth, window.__initial_auth_token);
+            } else {
+              await signInAnonymously(auth);
+            }
+          } catch (error) {
+            console.error("Auth init error:", error);
+          }
+        };
+        initAuth();
+        const unsubscribe = onAuthStateChanged(auth, setUser);
+        return () => unsubscribe();
+      }, []);
+
+      useEffect(() => {
+        if (!user || !db) return;
+        
+        const linksRef = collection(db, 'artifacts', appId, 'public', 'data', 'links');
+        const unsubscribeLinks = onSnapshot(linksRef, (snapshot) => {
+          const fetchedLinks = snapshot.docs.map(doc => ({
+            id: doc.id,
+            ...doc.data()
+          }));
+          
+          fetchedLinks.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+          setLinks(fetchedLinks);
+          setIsLoading(false);
+        }, (error) => {
+          console.error("Firestore fetch error:", error);
+          setIsLoading(false);
+        });
+
+        return () => unsubscribeLinks();
+      }, [user]);
+
+      const formatUrl = (url) => {
+        if (!url) return '';
+        if (!/^https?:\/\//i.test(url)) {
+          return `https://${url}`;
+        }
+        return url;
+      };
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        
+        if (!formData.name.trim() || !formData.url.trim() || !user || !db) return;
+
+        const formattedUrl = formatUrl(formData.url);
+        const finalDepartment = formData.department.trim() || '기타';
+        const finalDescription = formData.description ? formData.description.trim() : '';
+
+        try {
+          if (editingId) {
+            const linkRef = doc(db, 'artifacts', appId, 'public', 'data', 'links', editingId);
+            await updateDoc(linkRef, { name: formData.name, url: formattedUrl, department: finalDepartment, description: finalDescription });
+          } else {
+            const linksRef = collection(db, 'artifacts', appId, 'public', 'data', 'links');
+            await setDoc(doc(linksRef), {
+              name: formData.name,
+              url: formattedUrl,
+              department: finalDepartment,
+              description: finalDescription,
+              createdAt: Date.now()
+            });
+          }
+          closeModal();
+        } catch (error) {
+          console.error("Error saving link:", error);
+        }
+      };
+
+      const handleDelete = async () => {
+        if (deleteId && user && db) {
+          try {
+            await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'links', deleteId));
+            closeDeleteModal();
+          } catch (error) {
+            console.error("Error deleting link:", error);
+          }
+        }
+      };
+
+      const groupedLinks = links.reduce((acc, link) => {
+        const dept = link.department || '기타';
+        if (!acc[dept]) acc[dept] = [];
+        acc[dept].push(link);
+        return acc;
+      }, {});
+
+      const sortedDepartments = Object.keys(groupedLinks).sort((a, b) => {
+        const indexA = DEPARTMENTS.indexOf(a);
+        const indexB = DEPARTMENTS.indexOf(b);
+        if (indexA !== -1 && indexB !== -1) return indexA - indexB;
+        if (indexA !== -1) return -1;
+        if (indexB !== -1) return 1;
+        if (a === '기타') return 1;
+        if (b === '기타') return -1;
+        return a.localeCompare(b);
+      });
+
+      if (!isUnlocked) {
+        return (
+          <div className="min-h-screen bg-violet-50 flex items-center justify-center p-4 font-sans text-slate-800">
+            <div className="bg-white max-w-sm w-full rounded-2xl shadow-xl p-8 text-center border border-slate-100">
+              <div className="w-16 h-16 bg-violet-100 rounded-full flex items-center justify-center mx-auto mb-6">
+                <Lock size={32} className="text-violet-600" />
+              </div>
+              <h2 className="text-2xl font-bold text-slate-800 mb-2">보안 접속</h2>
+              <p className="text-slate-500 mb-8 text-sm">수월중학교에 입장하려면<br/>비밀번호를 입력해주세요.</p>
+              
+              <form onSubmit={handleUnlock} className="space-y-4">
+                <div>
+                  <input
+                    type="password"
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="비밀번호"
+                    className={`w-full px-4 py-3 border ${passwordError ? 'border-red-300 focus:ring-red-200' : 'border-slate-300 focus:ring-violet-300'} rounded-lg focus:ring-2 outline-none transition-all text-center tracking-widest`}
+                    autoFocus
+                  />
+                  {passwordError && <p className="text-red-500 text-sm mt-2">비밀번호가 일치하지 않습니다.</p>}
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-3 bg-violet-500 hover:bg-violet-600 text-white rounded-lg font-medium transition-colors shadow-sm"
+                >
+                  입장하기
+                </button>
+              </form>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="min-h-screen bg-violet-50 text-slate-800 font-sans">
+          <header className="bg-violet-200 text-violet-900 shadow-sm border-b border-violet-300/50">
+            <div className="w-full mx-auto px-4 py-6 sm:px-6 lg:px-10 xl:px-12 flex flex-col sm:flex-row justify-between items-center gap-4">
+              <div className="flex items-center space-x-3 w-full sm:w-auto">
+                <div className="bg-white/50 p-2 rounded-lg">
+                  <School size={28} className="text-violet-700" />
+                </div>
+                <h1 className="text-2xl font-bold tracking-tight">수월중학교</h1>
+              </div>
+              <button
+                onClick={() => openModal()}
+                className="flex items-center space-x-2 bg-white text-violet-700 hover:bg-violet-50 px-4 py-2.5 rounded-lg font-semibold transition-colors duration-200 shadow-sm w-full sm:w-auto justify-center"
+              >
+                <Plus size={20} />
+                <span>새 링크 추가</span>
+              </button>
+            </div>
+          </header>
+
+          <main className="w-full mx-auto px-4 py-8 sm:px-6 lg:px-10 xl:px-12">
+            {isLoading ? (
+              <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-sm">
+                <Loader2 size={48} className="text-violet-300 animate-spin mb-4" />
+                <h3 className="text-lg font-medium text-slate-600">데이터를 불러오는 중입니다...</h3>
+              </div>
+            ) : links.length === 0 ? (
+              <div className="text-center py-20 bg-white rounded-2xl border border-slate-200 shadow-sm">
+                <School size={48} className="mx-auto text-slate-300 mb-4" />
+                <h3 className="text-lg font-medium text-slate-900 mb-2">등록된 링크가 없습니다</h3>
+                <p className="text-slate-500 mb-6">자주 가는 학교 사이트를 추가해 보세요.</p>
+                <button
+                  onClick={() => openModal()}
+                  className="inline-flex items-center space-x-2 bg-violet-300 text-violet-900 hover:bg-violet-400 px-4 py-2 rounded-lg font-medium transition-colors shadow-sm"
+                >
+                  <Plus size={20} />
+                  <span>첫 링크 추가하기</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-10">
+                {sortedDepartments.map(dept => (
+                  <div key={dept} className="animate-in fade-in duration-300">
+                    <div className="flex items-center justify-between border-b border-violet-200 pb-2 mb-4">
+                      <h2 className="text-lg font-bold text-violet-900 flex items-center space-x-2">
+                        <span className="bg-white border border-violet-200 px-3 py-1 rounded-full text-sm shadow-sm">{dept}</span>
+                      </h2>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                      {groupedLinks[dept].map((link) => (
+                        <div 
+                          key={link.id} 
+                          className="group bg-white rounded-xl border border-slate-200 shadow-sm hover:border-violet-300 hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col h-full"
+                        >
+                          <div className="p-5 flex-grow flex flex-col justify-center">
+                            <a 
+                              href={link.url} 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="flex items-start justify-between group-hover:text-violet-700 transition-colors w-full"
+                            >
+                              <div className="flex items-start overflow-hidden mr-3 w-full">
+                                <Link2 size={18} className="text-violet-400 mt-1 mr-2.5 flex-shrink-0 group-hover:text-violet-600 transition-colors" />
+                                <div className="flex flex-col overflow-hidden w-full">
+                                  <h3 className="text-lg font-bold truncate" title={link.name}>
+                                    {link.name}
+                                  </h3>
+                                  {link.description && (
+                                    <p className="text-sm text-slate-500 mt-1 truncate" title={link.description}>
+                                      {link.description}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <ExternalLink size={18} className="text-slate-300 flex-shrink-0 mt-0.5 group-hover:text-violet-500 transition-colors" />
+                            </a>
+                          </div>
+                          
+                          <div className="bg-slate-50 px-5 py-3 border-t border-slate-100 flex justify-end space-x-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity duration-200">
+                            <button
+                              onClick={() => openModal(link)}
+                              className="p-2 text-slate-500 hover:text-violet-600 hover:bg-violet-100 rounded-md transition-colors"
+                              title="수정"
+                            >
+                              <Edit2 size={18} />
+                            </button>
+                            <button
+                              onClick={() => openDeleteModal(link.id)}
+                              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                              title="삭제"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </main>
+
+          {isModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+              <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in duration-200">
+                <div className="flex justify-between items-center p-6 border-b border-slate-100">
+                  <h2 className="text-xl font-bold text-slate-800">
+                    {editingId ? '링크 수정' : '새 링크 추가'}
+                  </h2>
+                  <button 
+                    onClick={closeModal}
+                    className="text-slate-400 hover:text-slate-600 transition-colors p-1 rounded-full hover:bg-slate-100"
+                  >
+                    <X size={24} />
+                  </button>
+                </div>
+                
+                <form onSubmit={handleSubmit} className="p-6">
+                  <div className="space-y-4">
+                    <div>
+                      <label htmlFor="department" className="block text-sm font-medium text-slate-700 mb-1">
+                        부서명 (분류)
+                      </label>
+                      <select
+                        id="department"
+                        name="department"
+                        value={formData.department}
+                        onChange={handleInputChange}
+                        className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-violet-300 focus:border-violet-300 outline-none transition-all bg-white"
+                        required
+                      >
+                        {DEPARTMENTS.map(dept => (
+                          <option key={dept} value={dept}>{dept}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="name" className="block text-sm font-medium text-slate-700 mb-1">
+                        사이트 이름
+                      </label>
+                      <input
+                        type="text"
+                        id="name"
+                        name="name"
+                        value={formData.name}
+                        onChange={handleInputChange}
+                        placeholder="예: 중앙도서관"
+                        className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-violet-300 focus:border-violet-300 outline-none transition-all"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="url" className="block text-sm font-medium text-slate-700 mb-1">
+                        URL 주소
+                      </label>
+                      <input
+                        type="text"
+                        id="url"
+                        name="url"
+                        value={formData.url}
+                        onChange={handleInputChange}
+                        placeholder="예: https://library.school.ac.kr"
+                        className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-violet-300 focus:border-violet-300 outline-none transition-all"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="description" className="block text-sm font-medium text-slate-700 mb-1">
+                        간단한 설명 <span className="text-slate-400 font-normal">(선택사항)</span>
+                      </label>
+                      <input
+                        type="text"
+                        id="description"
+                        name="description"
+                        value={formData.description}
+                        onChange={handleInputChange}
+                        placeholder="예: 학생 성적 확인 및 학교 공지사항"
+                        className="w-full px-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-violet-300 focus:border-violet-300 outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+                  
+                  <div className="mt-8 flex space-x-3 justify-end">
+                    <button
+                      type="button"
+                      onClick={closeModal}
+                      className="px-5 py-2.5 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg font-medium transition-colors"
+                    >
+                      취소
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2.5 text-violet-900 bg-violet-300 hover:bg-violet-400 rounded-lg font-medium transition-colors shadow-sm"
+                    >
+                      {editingId ? '수정 내용 저장' : '추가하기'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {isDeleteModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm">
+              <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden animate-in fade-in zoom-in duration-200 p-6 text-center">
+                <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <AlertCircle size={32} className="text-red-600" />
+                </div>
+                <h3 className="text-xl font-bold text-slate-800 mb-2">링크를 삭제하시겠습니까?</h3>
+                <p className="text-slate-500 mb-8">
+                  삭제된 링크는 복구할 수 없습니다.<br />정말 삭제하시겠습니까?
+                </p>
+                <div className="flex space-x-3 justify-center">
+                  <button
+                    onClick={closeDeleteModal}
+                    className="flex-1 px-4 py-2.5 text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg font-medium transition-colors"
+                  >
+                    취소
+                  </button>
+                  <button
+                    onClick={handleDelete}
+                    className="flex-1 px-4 py-2.5 text-white bg-red-600 hover:bg-red-700 rounded-lg font-medium transition-colors shadow-sm"
+                  >
+                    삭제하기
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
